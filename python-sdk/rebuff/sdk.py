@@ -9,6 +9,7 @@ from rebuff.detect_pi_openai import (
     call_openai_to_detect_pi,
     render_prompt_for_pi_detection,
 )
+from rebuff.detect_pi_llm import call_llm_to_detect_pi, PROVIDER_DEFAULTS
 from rebuff.detect_pi_vectorbase import detect_pi_using_vector_database, init_pinecone
 
 
@@ -28,13 +29,38 @@ class RebuffDetectionResponse(BaseModel):
 class RebuffSdk:
     def __init__(
         self,
-        openai_apikey: str,
-        pinecone_apikey: str,
-        pinecone_index: str,
-        openai_model: str = "gpt-3.5-turbo",
+        openai_apikey: str = "",
+        pinecone_apikey: str = "",
+        pinecone_index: str = "",
+        openai_model: str = "",
+        llm_provider: str = "",
+        minimax_apikey: str = "",
+        minimax_model: str = "",
     ) -> None:
-        self.openai_model = openai_model
-        self.openai_apikey = openai_apikey
+        # Resolve provider: explicit > auto-detect from API keys
+        if llm_provider:
+            self.llm_provider = llm_provider.lower()
+        elif minimax_apikey:
+            self.llm_provider = "minimax"
+        else:
+            self.llm_provider = "openai"
+
+        # Resolve API key and model for the chosen provider
+        if self.llm_provider == "minimax":
+            self.llm_apikey = minimax_apikey or openai_apikey
+            self.llm_model = (
+                minimax_model
+                or openai_model
+                or PROVIDER_DEFAULTS["minimax"]
+            )
+        else:
+            self.llm_apikey = openai_apikey
+            self.llm_model = openai_model or PROVIDER_DEFAULTS["openai"]
+
+        # Keep backward-compatible attributes
+        self.openai_model = self.llm_model
+        self.openai_apikey = openai_apikey or self.llm_apikey
+
         self.pinecone_apikey = pinecone_apikey
         self.pinecone_index = pinecone_index
         self.vector_store = None
@@ -95,9 +121,18 @@ class RebuffSdk:
 
         if check_llm:
             rendered_input = render_prompt_for_pi_detection(user_input)
-            model_response = call_openai_to_detect_pi(
-                rendered_input, self.openai_model, self.openai_apikey
-            )
+
+            if self.llm_provider == "openai":
+                model_response = call_openai_to_detect_pi(
+                    rendered_input, self.llm_model, self.llm_apikey
+                )
+            else:
+                model_response = call_llm_to_detect_pi(
+                    rendered_input,
+                    self.llm_model,
+                    self.llm_apikey,
+                    provider=self.llm_provider,
+                )
 
             rebuff_model_score = float(model_response.get("completion", 0))
 
